@@ -28,7 +28,7 @@
 
 ## 2. LICENSE GRANT
 
-Subject to the terms and conditions of this Agreement, Fluid Attacks grants You a non-exclusive, non-transferable, revocable, royalty-free license to install and use the Software solely as a GitHub Action within Your GitHub repositories for the purpose of static application security testing (SCA) of Your Source Code.
+Subject to the terms and conditions of this Agreement, Fluid Attacks grants You a non-exclusive, non-transferable, revocable, royalty-free license to install and use the Software solely as a GitHub Action within Your GitHub repositories for the purpose of Software Composition Analysis (SCA) of Your Source Code.
 
 This license does not grant You any right to: (a) modify, adapt, reverse engineer, decompile, or disassemble the Software; (b) sublicense, sell, lease, rent, or distribute the Software to third parties; (c) remove or alter any proprietary notices, labels, or marks on the Software; or (d) use the Software for any unlawful purpose or in violation of any applicable laws or regulations.
 
