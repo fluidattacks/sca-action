@@ -145,10 +145,11 @@ sca:
 # Language for vulnerability descriptions: EN or ES
 language: EN
 
-# If true, the pipeline fails when vulnerabilities are found
+# If true, any vulnerability sets the vulnerabilities_found output to true.
+# The scan step does not fail by itself: add a step that checks that output.
 strict: false
 
-# Optional: fail only for vulnerabilities at or above this severity
+# Optional: set vulnerabilities_found only for vulnerabilities at or above this severity
 # (low, medium, high or critical)
 strictness_threshold: high
 
@@ -172,8 +173,8 @@ sca:
 | Option | Required | Default | Description |
 |---|---|---|---|
 | `language` | No | `EN` | Language for descriptions (`EN` or `ES`) |
-| `strict` | No | `false` | Fail the pipeline if vulnerabilities are found. |
-| `strictness_threshold` | No | — | Minimum severity that fails the pipeline: `low`, `medium`, `high` or `critical`. |
+| `strict` | No | `false` | Any vulnerability sets `vulnerabilities_found` to `true`. The scan step does not fail by itself. |
+| `strictness_threshold` | No | — | Minimum severity that sets `vulnerabilities_found` to `true`: `low`, `medium`, `high` or `critical`. |
 | `output.file_path` | No | `.fluidattacks-sca-results.sarif` | Path for the output file |
 | `output.format` | No | `SARIF` | Output format: `SARIF`, `CSV`, or `ALL` |
 | `sca.include` | No | `[.]` | List of paths to scan |
@@ -185,8 +186,8 @@ sca:
 |---|---|---|---|
 | `scan_config_path` | No | — | Path to the YAML configuration file, relative to the repository root. When omitted, the action runs with built-in defaults. The job fails if the file does not exist at the given path. |
 | `scanner_mode` | No | `full` | Scan mode. `full` scans the entire repository (default). `diff` scans only changed files versus the base branch or PR base. |
-| `strict` | No | — | `true` or `false`. Breaks the build when vulnerabilities are found. Overrides `strict` in the configuration file. When omitted, the configuration file decides. See [Breaking the build](#breaking-the-build). |
-| `strictness_threshold` | No | — | `low`, `medium`, `high` or `critical`. Breaks the build only for vulnerabilities at or above this severity. Overrides `strictness_threshold` in the configuration file. When omitted, the configuration file decides. See [Breaking the build](#breaking-the-build). |
+| `strict` | No | — | `true` or `false`. Sets `vulnerabilities_found` to `true` when vulnerabilities are found. The scan step does not fail by itself. Overrides `strict` in the configuration file. When omitted, the configuration file decides. See [Breaking the build](#breaking-the-build). |
+| `strictness_threshold` | No | — | `low`, `medium`, `high` or `critical`. Sets `vulnerabilities_found` to `true` only for vulnerabilities at or above this severity. The scan step does not fail by itself. Overrides `strictness_threshold` in the configuration file. When omitted, the configuration file decides. See [Breaking the build](#breaking-the-build). |
 | `group` | No | — | Fluid Attacks group to authenticate as. Required only for OpenID Connect. See [Authentication](#authentication). |
 | `api_token` | No | — | Group token, used when OpenID Connect is not an option. Takes precedence over OIDC. See [Authentication](#authentication). |
 
@@ -222,9 +223,11 @@ Diff mode is only active on `push` and `pull_request` events. For any other even
 
 ### Breaking the build
 
-By default the action reports vulnerabilities without failing the job. Two inputs make it fail, and you only need one of them.
+The action does **not** fail the scan step when it finds vulnerabilities, with or without `strict` and `strictness_threshold`. The step ends successfully and sets the `vulnerabilities_found` output. This is by design: the same job can post-process the SARIF results and break the build, with no need for a separate scan step.
 
-Fail on any vulnerability:
+Two inputs define which vulnerabilities set `vulnerabilities_found` to `true`, and you only need one of them.
+
+Any vulnerability:
 
 ```yaml
 - uses: fluidattacks/sca-action@<version>
@@ -233,7 +236,7 @@ Fail on any vulnerability:
     strict: true
 ```
 
-Fail only on vulnerabilities at or above a severity (`low`, `medium`, `high` or `critical`):
+Only vulnerabilities at or above a severity (`low`, `medium`, `high` or `critical`):
 
 ```yaml
 - uses: fluidattacks/sca-action@<version>
@@ -242,11 +245,21 @@ Fail only on vulnerabilities at or above a severity (`low`, `medium`, `high` or 
     strictness_threshold: high
 ```
 
-`strictness_threshold` breaks the build by itself, with or without `strict`. The scan always reports every vulnerability and fails only on those that reach the threshold.
+`strictness_threshold` works by itself, with or without `strict`. The scan always reports every vulnerability, and `vulnerabilities_found` is `true` only for those that reach the threshold.
+
+To break the build, add a step after the scan that fails the job when that output is `true`:
+
+```yaml
+- name: Break the build
+  if: steps.scan.outputs.vulnerabilities_found == 'true'
+  run: exit 1
+```
+
+Place it after the steps that need the results, such as the SARIF upload with `if: always()`.
 
 How the decision is made:
 
-- **Unauthenticated runs:** `strict: true` breaks the build on any vulnerability, and `strictness_threshold` on those at or above that severity.
+- **Unauthenticated runs:** `strict: true` sets `vulnerabilities_found` to `true` on any vulnerability, and `strictness_threshold` on those at or above that severity.
 - **Authenticated runs:** the minimum CVSS score defined in your group's platform policy also applies. When both a policy and `strictness_threshold` are present, the stricter of the two applies, so the workflow can only make the gate stricter than the platform, never looser.
 - **Precedence:** the inputs override `strict` and `strictness_threshold` in the configuration file, including `strict: false` over a file that says `true`. When an input is omitted, the file decides.
 - **Invalid values:** a value that is not `true`/`false` (for `strict`) or not one of `low`, `medium`, `high`, `critical` (for `strictness_threshold`, lowercase only) is ignored with a warning, so the configuration file decides.
@@ -257,21 +270,25 @@ How the decision is made:
 |---|---|
 | `skip` | `true` when the scan was skipped because a `diff` run found no changed files, `false` otherwise |
 | `sarif_file` | Path to the SARIF results file (when format is `SARIF` or `ALL`) |
-| `vulnerabilities_found` | `true` if any vulnerabilities were detected, `false` otherwise |
+| `vulnerabilities_found` | `true` if any vulnerabilities were detected (at or above the threshold that applies), `false` otherwise |
 
 ## Troubleshooting
 
 ### The scan runs but no results appear in the Security tab
 
-Make sure the "Upload SARIF" step is included in your workflow and uses `if: always()` so it runs even if the scan breaks the build.
+Make sure the "Upload SARIF" step is included in your workflow and uses `if: always()` so it runs even if a later step breaks the build.
 
 ### The differential scan analyzes all files instead of just changes
 
 Verify that `fetch-depth: 0` is set in the `actions/checkout` step and that `scanner_mode: diff` is configured.
 
+### The pipeline does not fail when there are vulnerabilities
+
+The scan step never fails because of findings, even with `strict: true` or `strictness_threshold`. Add a step that fails when `vulnerabilities_found` is `true`. See [Breaking the build](#breaking-the-build).
+
 ### The pipeline fails unexpectedly
 
-If `strict: true` or a `strictness_threshold` is set (as an action input or in your configuration file), the pipeline fails when the scan finds vulnerabilities, or ones at or above the threshold. This is intentional. Remove them, or raise `strictness_threshold`, if you want the scan to report vulnerabilities without failing the pipeline. The action input wins over the configuration file.
+Check which step fails. Your own break-the-build step fails the job when `vulnerabilities_found` is `true`. Set `strict: false`, or raise `strictness_threshold`, to change which findings set that output. The action input wins over the configuration file.
 
 ### The job fails with "not found in repository"
 
